@@ -8,7 +8,7 @@ target/
 !.env.example
 
 # Local runtime data
-data/
+data-old/
 uploads/
 *.log
 
