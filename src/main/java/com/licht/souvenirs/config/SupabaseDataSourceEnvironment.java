@@ -64,6 +64,12 @@ public class SupabaseDataSourceEnvironment implements EnvironmentPostProcessor, 
                 // Supabase Transaction Pooler (PgBouncer) requires prepareThreshold=0 for JPA/Hibernate.
                 query.putIfAbsent("prepareThreshold", "0");
             }
+            if (query.containsKey("currentSchema")) {
+                String schema = query.get("currentSchema");
+                props.put("spring.flyway.default-schema", schema);
+                props.put("spring.flyway.schemas", schema);
+                props.put("spring.jpa.properties.hibernate.default_schema", schema);
+            }
             String port = uri.getPort() > 0 ? ":" + uri.getPort() : "";
             String path = (uri.getRawPath() == null || uri.getRawPath().isBlank()) ? "/postgres" : uri.getRawPath();
             String q = query.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining("&"));
