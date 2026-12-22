@@ -47,23 +47,19 @@ public class PaymentService {
         order.setPaymentStatus(Order.PaymentStatus.PENDING);
 
         if (PAYPAL.equals(method)) {
-            if (paypal.enabled()) {
-                String id;
-                try {
-                    id = paypal.createOrder(order.getOrderNumber(), order.getTotal(), currency,
-                            "LICHT Signature order " + order.getOrderNumber());
-                } catch (PayPalClient.PayPalException e) {
-                    throw new ApiException(HttpStatus.BAD_GATEWAY, "PayPal is unavailable at the moment. Please try again or choose another payment method.");
-                }
-                p.setProvider(PAYPAL_PROVIDER);
-                p.setProviderReference(id);
-                return new Initiation(p, "Your PayPal payment has been received. Production begins once your order is confirmed.", id);
+            if (!paypal.enabled()) {
+                throw ApiException.badRequest("PayPal / card payment is not available right now. Please choose another payment method.");
             }
-            // Fallback when PayPal live credentials are not set up
+            String id;
+            try {
+                id = paypal.createOrder(order.getOrderNumber(), order.getTotal(), currency,
+                        "LICHT Signature order " + order.getOrderNumber());
+            } catch (PayPalClient.PayPalException e) {
+                throw new ApiException(HttpStatus.BAD_GATEWAY, "PayPal is unavailable at the moment. Please try again or choose another payment method.");
+            }
             p.setProvider(PAYPAL_PROVIDER);
-            p.setProviderReference(order.getOrderNumber());
-            return new Initiation(p, "Thank you for choosing PayPal. A PayPal payment request / invoice has been linked with your order "
-                    + order.getOrderNumber() + ". Production begins once payment is completed.", null);
+            p.setProviderReference(id);
+            return new Initiation(p, "Your PayPal payment has been received. Production begins once your order is confirmed.", id);
         }
 
         p.setProvider(MANUAL_PROVIDER);

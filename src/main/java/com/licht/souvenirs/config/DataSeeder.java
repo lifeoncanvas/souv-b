@@ -42,13 +42,15 @@ public class DataSeeder implements ApplicationRunner {
     private final boolean enabled;
     private final String adminEmail;
     private final String adminPassword;
+    private final String adminEmails;
 
     public DataSeeder(RoleRepository roles, UserRepository users, CategoryRepository categories,
                       ProductRepository products, TestimonialRepository testimonials, FaqRepository faqs,
                       CouponRepository coupons, ContentService content, PasswordEncoder encoder, ObjectMapper json,
                       @Value("${app.seed.enabled}") boolean enabled,
                       @Value("${app.seed.admin-email}") String adminEmail,
-                      @Value("${app.seed.admin-password:}") String adminPassword) {
+                      @Value("${app.seed.admin-password:}") String adminPassword,
+                      @Value("${app.seed.admin-emails:}") String adminEmails) {
         this.roles = roles;
         this.users = users;
         this.categories = categories;
@@ -62,6 +64,7 @@ public class DataSeeder implements ApplicationRunner {
         this.enabled = enabled;
         this.adminEmail = adminEmail;
         this.adminPassword = adminPassword;
+        this.adminEmails = adminEmails;
     }
 
     static String img(String id, int w) {
@@ -74,6 +77,7 @@ public class DataSeeder implements ApplicationRunner {
         Role customer = roles.findByName(Role.CUSTOMER).orElseGet(() -> roles.save(new Role(Role.CUSTOMER)));
         Role admin = roles.findByName(Role.ADMIN).orElseGet(() -> roles.save(new Role(Role.ADMIN)));
         seedAdmin(customer, admin);
+        promoteConfiguredAdmins(admin);
         if (!enabled) return;
         if (categories.count() == 0) seedCatalogue();
         if (testimonials.count() == 0) seedTestimonials();
@@ -105,6 +109,21 @@ public class DataSeeder implements ApplicationRunner {
                     + "  Set ADMIN_PASSWORD to choose your own, and change it after first sign-in.\n", adminEmail, password);
         } else {
             log.info("Created administrator {}", adminEmail);
+        }
+    }
+
+    private void promoteConfiguredAdmins(Role admin) {
+        if (adminEmails == null || adminEmails.isBlank()) return;
+        for (String raw : adminEmails.split(",")) {
+            String target = raw.trim().toLowerCase();
+            if (target.isEmpty()) continue;
+            users.findByEmailIgnoreCase(target).ifPresent(u -> {
+                if (!u.isAdmin()) {
+                    u.getRoles().add(admin);
+                    users.save(u);
+                    log.info("Granted ADMIN role to {}", target);
+                }
+            });
         }
     }
 

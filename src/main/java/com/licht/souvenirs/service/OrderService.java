@@ -83,6 +83,18 @@ public class OrderService {
         o.setCustomerName(r.customerName().trim());
         o.setPhone(r.phone());
         AddressDto a = r.shippingAddress();
+        if (a.fullName() == null || a.fullName().isBlank()
+                || a.line1() == null || a.line1().isBlank()
+                || a.city() == null || a.city().isBlank()
+                || a.postalCode() == null || a.postalCode().isBlank()) {
+            throw ApiException.badRequest("Please provide a complete UK delivery address including postcode.");
+        }
+        if (a.country() == null || !a.country().trim().matches("(?i)^(u\\.?k\\.?|gb|united kingdom|great britain|england|scotland|wales|northern ireland)$")) {
+            throw ApiException.badRequest("Sorry, we currently deliver within the United Kingdom only.");
+        }
+        if (!a.postalCode().trim().matches("(?i)^(GIR\\s?0AA|([A-Z]{1,2}\\d[A-Z\\d]?)\\s?\\d[A-Z]{2})$")) {
+            throw ApiException.badRequest("Please enter a valid UK postcode (e.g. SW1A 1AA).");
+        }
         o.setShipFullName(a.fullName());
         o.setShipPhone(a.phone());
         o.setShipLine1(a.line1());
