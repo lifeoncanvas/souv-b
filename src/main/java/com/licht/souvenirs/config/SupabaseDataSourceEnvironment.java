@@ -30,18 +30,18 @@ public class SupabaseDataSourceEnvironment implements EnvironmentPostProcessor, 
         if (Arrays.asList(env.getActiveProfiles()).contains("local")) return;
         if (env.containsProperty("spring.datasource.url")) return;
 
-        String raw = env.getProperty("DATABASE_URL", "").trim();
+        String raw = stripQuotes(env.getProperty("DATABASE_URL", ""));
         if (raw.isEmpty()) {
-            raw = env.getProperty("SUPABASE_DB_URL", "").trim();
+            raw = stripQuotes(env.getProperty("SUPABASE_DB_URL", ""));
         }
-        if (raw.isEmpty()) {
+        if (raw.isEmpty() || raw.contains("[YOUR-PASSWORD]")) {
             if (Arrays.asList(env.getActiveProfiles()).contains("prod")) {
                 // A live server must never quietly start on an empty local database.
                 throw new IllegalStateException("""
 
                         No database configured. The "prod" profile is active, so DATABASE_URL (Supabase PostgreSQL)
                         must be set in /etc/licht/api.env (see deploy/api.env.example):
-                          DATABASE_URL=postgresql://postgres.PROJECT_REF:PASSWORD@aws-0-REGION.pooler.supabase.com:6543/postgres?sslmode=require
+                          DATABASE_URL=postgresql://postgres.vpwsmhsvtzzstritpfoe:PASSWORD@aws-0-eu-west-2.pooler.supabase.com:6543/postgres?sslmode=require&currentSchema=licht
                         """);
             }
             useLocalFallback(env);
@@ -49,40 +49,23 @@ public class SupabaseDataSourceEnvironment implements EnvironmentPostProcessor, 
         }
 
         Map<String, Object> props = new HashMap<>();
-        if (raw.startsWith("jdbc:")) {
-            String jdbcUrl = raw;
-            if (isSupabaseTransactionPooler(jdbcUrl) && !jdbcUrl.contains("prepareThreshold=")) {
-                jdbcUrl += (jdbcUrl.contains("?") ? "&" : "?") + "prepareThreshold=0";
-            }
-            props.put("spring.datasource.url", jdbcUrl);
-        } else if (raw.startsWith("postgres://") || raw.startsWith("postgresql://")) {
-            URI uri = URI.create(raw.replaceFirst("^postgres(ql)?://", "http://"));
-            Map<String, String> query = parseQuery(uri.getRawQuery());
-            query.remove("channel_binding");
-            query.putIfAbsent("sslmode", "require");
-            if (uri.getPort() == 6543 || isSupabaseTransactionPooler(uri.getHost() + ":" + uri.getPort())) {
-                // Supabase Transaction Pooler (PgBouncer) requires prepareThreshold=0 for JPA/Hibernate.
-                query.putIfAbsent("prepareThreshold", "0");
-            }
-            if (query.containsKey("currentSchema")) {
-                String schema = query.get("currentSchema");
-                props.put("spring.flyway.default-schema", schema);
-                props.put("spring.flyway.schemas", schema);
-                props.put("spring.jpa.properties.hibernate.default_schema", schema);
-            }
-            String port = uri.getPort() > 0 ? ":" + uri.getPort() : "";
-            String path = (uri.getRawPath() == null || uri.getRawPath().isBlank()) ? "/postgres" : uri.getRawPath();
-            String q = query.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining("&"));
-            props.put("spring.datasource.url", "jdbc:postgresql://" + uri.getHost() + port + path + "?" + q);
-            String userInfo = uri.getRawUserInfo();
-            if (userInfo != null) {
-                int i = userInfo.indexOf(':');
-                props.put("spring.datasource.username", decode(i < 0 ? userInfo : userInfo.substring(0, i)));
-                if (i >= 0) props.put("spring.datasource.password", decode(userInfo.substring(i + 1)));
-            }
-        } else {
-            throw new IllegalStateException("DATABASE_URL / SUPABASE_DB_URL must start with postgresql:// (Supabase) or jdbc:postgresql://");
+        String schema = parseConnection(raw, props, "spring.datasource.url", "spring.datasource.username", "spring.datasource.password");
+        if (schema != null) {
+            props.put("spring.flyway.default-schema", schema);
+            props.put("spring.flyway.schemas", schema);
+            props.put("spring.jpa.properties.hibernate.default_schema", schema);
         }
+
+        // Optional DIRECT_URL (Supabase session pooler :5432) for Flyway migrations
+        String direct = stripQuotes(env.getProperty("DIRECT_URL", ""));
+        if (!direct.isEmpty() && !direct.contains("[YOUR-PASSWORD]")) {
+            String directSchema = parseConnection(direct, props, "spring.flyway.url", "spring.flyway.user", "spring.flyway.password");
+            if (directSchema != null) {
+                props.put("spring.flyway.default-schema", directSchema);
+                props.put("spring.flyway.schemas", directSchema);
+            }
+        }
+
         // Explicit DATABASE_USERNAME / DATABASE_PASSWORD win over credentials embedded in the URL.
         String user = env.getProperty("DATABASE_USERNAME");
         String pass = env.getProperty("DATABASE_PASSWORD");
@@ -90,6 +73,52 @@ public class SupabaseDataSourceEnvironment implements EnvironmentPostProcessor, 
         if (pass != null && !pass.isBlank()) props.put("spring.datasource.password", pass);
 
         env.getPropertySources().addFirst(new MapPropertySource("supabaseDataSource", props));
+    }
+
+    private static String parseConnection(String raw, Map<String, Object> props, String urlKey, String userKey, String passKey) {
+        String schema = null;
+        if (raw.startsWith("jdbc:")) {
+            String jdbcUrl = raw;
+            if (isSupabaseTransactionPooler(jdbcUrl) && !jdbcUrl.contains("prepareThreshold=")) {
+                jdbcUrl += (jdbcUrl.contains("?") ? "&" : "?") + "prepareThreshold=0";
+            }
+            props.put(urlKey, jdbcUrl);
+            int qi = jdbcUrl.indexOf('?');
+            if (qi >= 0) schema = parseQuery(jdbcUrl.substring(qi + 1)).get("currentSchema");
+        } else if (raw.startsWith("postgres://") || raw.startsWith("postgresql://")) {
+            URI uri = URI.create(raw.replaceFirst("^postgres(ql)?://", "http://"));
+            Map<String, String> query = parseQuery(uri.getRawQuery());
+            query.remove("channel_binding");
+            query.remove("pgbouncer"); // Prisma-specific flag; pgjdbc uses prepareThreshold=0 instead.
+            query.putIfAbsent("sslmode", "require");
+            if (uri.getPort() == 6543 || isSupabaseTransactionPooler(uri.getHost() + ":" + uri.getPort())) {
+                // Supabase Transaction Pooler (PgBouncer) requires prepareThreshold=0 for JPA/Hibernate.
+                query.putIfAbsent("prepareThreshold", "0");
+            }
+            schema = query.get("currentSchema");
+            String port = uri.getPort() > 0 ? ":" + uri.getPort() : "";
+            String path = (uri.getRawPath() == null || uri.getRawPath().isBlank()) ? "/postgres" : uri.getRawPath();
+            String q = query.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining("&"));
+            props.put(urlKey, "jdbc:postgresql://" + uri.getHost() + port + path + "?" + q);
+            String userInfo = uri.getRawUserInfo();
+            if (userInfo != null) {
+                int i = userInfo.indexOf(':');
+                props.put(userKey, decode(i < 0 ? userInfo : userInfo.substring(0, i)));
+                if (i >= 0) props.put(passKey, decode(userInfo.substring(i + 1)));
+            }
+        } else {
+            throw new IllegalStateException("DATABASE_URL / DIRECT_URL must start with postgresql:// (Supabase) or jdbc:postgresql://");
+        }
+        return schema;
+    }
+
+    private static String stripQuotes(String s) {
+        if (s == null) return "";
+        String t = s.trim();
+        if (t.length() >= 2 && ((t.startsWith("\"") && t.endsWith("\"")) || (t.startsWith("'") && t.endsWith("'")))) {
+            return t.substring(1, t.length() - 1).trim();
+        }
+        return t;
     }
 
     private static boolean isSupabaseTransactionPooler(String urlOrHost) {
