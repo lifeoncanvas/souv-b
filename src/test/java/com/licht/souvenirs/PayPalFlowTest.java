@@ -159,11 +159,15 @@ class PayPalFlowTest extends ApiTestSupport {
     }
 
     @Test
-    void payPalIsRefusedWhenNotConfigured() throws Exception {
+    void payPalFallsBackToManualInvoiceWhenNotConfigured() throws Exception {
         when(paypal.enabled()).thenReturn(false);
         var p = product("50.00", 2);
         Res r = checkout(addToCart(p, 1, null, null), null, "PAYPAL");
-        assertThat(r.status()).isEqualTo(400);
-        assertThat(stockOf(p)).isEqualTo(2);
+        assertThat(r.status()).isEqualTo(200);
+        assertThat(r.body().path("paypalOrderId").isNull()).isTrue();
+        assertThat(r.body().path("order").path("paymentStatus").asText()).isEqualTo("PENDING");
+        assertThat(r.body().path("order").path("status").asText()).isEqualTo("PENDING");
+        assertThat(r.body().path("paymentInstructions").asText()).contains("PayPal payment request / invoice");
+        assertThat(stockOf(p)).isEqualTo(1);
     }
 }

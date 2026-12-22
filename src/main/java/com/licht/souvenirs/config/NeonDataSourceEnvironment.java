@@ -95,6 +95,8 @@ public class NeonDataSourceEnvironment implements EnvironmentPostProcessor, Orde
         props.put("spring.datasource.username", "sa");
         props.put("spring.datasource.password", "");
         props.put("app.mail.log-bodies", "true");
+        props.put("springdoc.swagger-ui.enabled", "true");
+        props.put("springdoc.api-docs.enabled", "true");
         if (env.getProperty("JWT_SECRET", "").isBlank()) {
             // Accepted by JwtService only while the "local" profile is active.
             props.put("app.jwt.secret", "local-profile-only-secret-licht-signature-souvenirs");
