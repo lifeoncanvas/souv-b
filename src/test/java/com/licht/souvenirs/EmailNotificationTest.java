@@ -20,7 +20,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 class EmailNotificationTest extends ApiTestSupport {
-    private static final String NOTIFY_EMAIL = "info@lichtrecruitmentservices.com";
+    private static final String NOTIFY_EMAIL = "info@lichtsignaturesouvenirs.store";
 
     @MockitoSpyBean EmailService email;
 
@@ -124,5 +124,56 @@ class EmailNotificationTest extends ApiTestSupport {
         assertThat(enq.status()).isEqualTo(200);
         verify(email, atLeastOnce()).send(eq(enqEmail), contains("received your enquiry"), anyString());
         verify(email, atLeastOnce()).notifyAdmin(contains("New contact enquiry from Alex Example"), contains(enqEmail));
+    }
+
+    @Test
+    void emailLogsAreAdminOnlyRedactTokensAndSupportSafeResend() throws Exception {
+        // Trigger a password-reset email and an enquiry notification
+        String addr = unique("loguser") + "@test.local";
+        register(addr);
+        post("/api/auth/forgot-password", Map.of("email", addr), null);
+        post("/api/enquiries", Map.of(
+                "type", "CONTACT",
+                "fullName", "Retry Tester",
+                "email", unique("retry") + "@test.local",
+                "message", "Check email log resend"
+        ), null);
+
+        // Wait briefly for async email task executor to persist logs
+        Thread.sleep(600);
+
+        // Admin-only authorization check
+        assertThat(get("/api/admin/emails", null).status()).isEqualTo(401);
+        String customer = register(unique("custlog") + "@test.local");
+        assertThat(get("/api/admin/emails", customer).status()).isEqualTo(403);
+
+        String admin = adminToken();
+        Res list = get("/api/admin/emails?size=50", admin);
+        assertThat(list.status()).isEqualTo(200);
+        var rows = list.body().path("content");
+        assertThat(rows.size()).isGreaterThan(0);
+
+        Long redactedId = null;
+        Long retryableId = null;
+        for (var row : rows) {
+            // Without SMTP configured, status must be LOGGED_DEV (never falsely SENT)
+            assertThat(row.path("status").asText()).isEqualTo("LOGGED_DEV");
+            if (row.path("redacted").asBoolean()) {
+                assertThat(row.path("body").asText()).doesNotContain("?token=").contains("Redacted");
+                redactedId = row.path("id").asLong();
+            } else if (row.path("subject").asText().contains("New contact enquiry from Retry Tester")) {
+                retryableId = row.path("id").asLong();
+            }
+        }
+        assertThat(redactedId).isNotNull();
+        assertThat(retryableId).isNotNull();
+
+        // Resending redacted security token emails is refused
+        assertThat(post("/api/admin/emails/" + redactedId + "/resend", null, admin).status()).isEqualTo(400);
+
+        // Resending normal notification increments attempts safely
+        Res retried = post("/api/admin/emails/" + retryableId + "/resend", null, admin);
+        assertThat(retried.status()).isEqualTo(200);
+        assertThat(retried.body().path("attempts").asInt()).isEqualTo(2);
     }
 }

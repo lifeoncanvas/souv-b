@@ -151,6 +151,8 @@ public final class Repositories {
         Optional<Payment> findFirstByCaptureReference(String captureReference);
     }
 
+    public interface EmailLogRepository extends JpaRepository<EmailLog, Long>, JpaSpecificationExecutor<EmailLog> {}
+
     public interface OrderItemRepository extends JpaRepository<OrderItem, Long> {
         @Query("select count(i) > 0 from OrderItem i where i.personalisationJson like concat('%', :fragment, '%')")
         boolean anyItemMentions(String fragment);

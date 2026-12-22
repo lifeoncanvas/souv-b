@@ -40,6 +40,8 @@ public class AdminController {
     private final CouponRepository coupons;
     private final ReviewRepository reviews;
     private final NewsletterRepository newsletter;
+    private final EmailLogRepository emailLogs;
+    private final EmailService emailService;
     private final PayPalCheckoutService paypalCheckout;
 
     public AdminController(CatalogService catalog, OrderService orderService, ContentService content,
@@ -48,6 +50,7 @@ public class AdminController {
                            EnquiryRepository enquiries, ProductRepository products,
                            TestimonialRepository testimonials, FaqRepository faqs, CouponRepository coupons,
                            ReviewRepository reviews, NewsletterRepository newsletter,
+                           EmailLogRepository emailLogs, EmailService emailService,
                            PayPalCheckoutService paypalCheckout) {
         this.catalog = catalog;
         this.orderService = orderService;
@@ -65,6 +68,8 @@ public class AdminController {
         this.coupons = coupons;
         this.reviews = reviews;
         this.newsletter = newsletter;
+        this.emailLogs = emailLogs;
+        this.emailService = emailService;
         this.paypalCheckout = paypalCheckout;
     }
 
@@ -394,5 +399,40 @@ public class AdminController {
                 .map(s -> Map.<String, Object>of("id", s.getId(), "email", s.getEmail(), "active", s.isActive(),
                         "createdAt", s.getCreatedAt()))
                 .toList();
+    }
+
+    // ---------- Email logs & resend ----------
+
+    @GetMapping("/emails")
+    @Transactional(readOnly = true)
+    public PageResponse<EmailLogDto> emailLogs(@RequestParam(required = false) String status,
+                                               @RequestParam(required = false) String q,
+                                               @RequestParam(defaultValue = "0") int page,
+                                               @RequestParam(defaultValue = "20") int size) {
+        List<Specification<EmailLog>> parts = new ArrayList<>();
+        if (status != null && !status.isBlank()) {
+            EmailLog.Status st = ApiException.parseEnum(EmailLog.Status.class, status, "status");
+            parts.add((r, cq, cb) -> cb.equal(r.get("status"), st));
+        }
+        if (q != null && !q.isBlank()) {
+            String like = "%" + q.trim().toLowerCase() + "%";
+            parts.add((r, cq, cb) -> cb.or(cb.like(cb.lower(r.get("recipient")), like),
+                    cb.like(cb.lower(r.get("subject")), like)));
+        }
+        Page<EmailLog> p = emailLogs.findAll(Specification.allOf(parts),
+                PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100), Sort.by("createdAt").descending()));
+        return new PageResponse<>(p.getContent().stream().map(e -> new EmailLogDto(
+                e.getId(), e.getRecipient(), e.getSubject(), e.getBody(), e.getStatus().name(),
+                e.getErrorMessage(), e.getAttempts(), e.isRedacted(), e.getSentAt(),
+                e.getCreatedAt(), e.getUpdatedAt())).toList(),
+                p.getNumber(), p.getSize(), p.getTotalElements(), p.getTotalPages());
+    }
+
+    @PostMapping("/emails/{id}/resend")
+    public EmailLogDto resendEmail(@PathVariable Long id) {
+        EmailLog e = emailService.resend(id);
+        return new EmailLogDto(e.getId(), e.getRecipient(), e.getSubject(), e.getBody(), e.getStatus().name(),
+                e.getErrorMessage(), e.getAttempts(), e.isRedacted(), e.getSentAt(),
+                e.getCreatedAt(), e.getUpdatedAt());
     }
 }

@@ -252,4 +252,8 @@ public final class Dtos {
                               boolean emailVerified, boolean enabled, long orderCount, Instant createdAt) {}
 
     public record CustomerDetail(CustomerDto customer, List<AddressDto> addresses, List<OrderDto> orders) {}
+
+    public record EmailLogDto(Long id, String recipient, String subject, String body, String status,
+                              String errorMessage, int attempts, boolean redacted, Instant sentAt,
+                              Instant createdAt, Instant updatedAt) {}
 }

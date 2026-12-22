@@ -319,7 +319,7 @@ public class DataSeeder implements ApplicationRunner {
                         img("1481391319762-47dff72954d9", 600), img("1511795409834-ef04bbd61622", 600),
                         img("1544816155-12df9643f363", 600), img("1525310072745-f49212b5ac6d", 600))));
         put("contact", map(
-                "email", "hello@licht-signature.example",
+                "email", "info@lichtsignaturesouvenirs.store",
                 "phone", "07831 082965",
                 "hours", "Mon–Fri, 9:00–17:30"));
         put("corporate", map(
