@@ -1,1 +1,1 @@
-org.springframework.boot.env.EnvironmentPostProcessor=com.licht.souvenirs.config.NeonDataSourceEnvironment
+org.springframework.boot.env.EnvironmentPostProcessor=com.licht.souvenirs.config.SupabaseDataSourceEnvironment

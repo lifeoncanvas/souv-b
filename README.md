@@ -1,7 +1,7 @@
 # LICHT Signature Souvenirs — API
 
 Spring Boot 3.5 (Java 21) REST API with Spring Security + JWT, Spring Data JPA and Flyway, on
-[Neon](https://neon.tech) serverless PostgreSQL. The storefront (separate repository, [lifeoncanvas/sov-frontend](https://github.com/lifeoncanvas/sov-frontend))
+[Supabase](https://supabase.com) PostgreSQL. The storefront (separate repository, [lifeoncanvas/sov-frontend](https://github.com/lifeoncanvas/sov-frontend))
 calls it at `/api`.
 
 ## Run locally
@@ -15,9 +15,9 @@ On Windows: `.\mvnw.cmd spring-boot:run`. The API listens on http://localhost:80
 **No setup needed for development:** without `DATABASE_URL` the backend starts on an embedded local database
 (`data/`, git-ignored) seeded with the sample catalogue, and prints a warning saying so.
 
-**To use the shared Neon database**, copy `.env.example` to `.env` (git-ignored) and set:
+**To use Supabase PostgreSQL**, copy `.env.example` to `.env` (git-ignored) and set:
 
-- `DATABASE_URL`: Neon connection string (Neon console → project → **Connect**; pooled endpoint recommended).
+- `DATABASE_URL`: Supabase connection string (Supabase Dashboard → **Connect** → URI; port `6543` pooler automatically adds `prepareThreshold=0`). Optionally run `deploy/supabase_schema.sql` directly in the Supabase SQL Editor.
 - `JWT_SECRET`: a new random value of at least 32 characters (e.g. `openssl rand -base64 48`).
 - `ADMIN_EMAIL` / `ADMIN_PASSWORD`: the first administrator, created on an empty database. Without a password,
   a generated one is printed once in the log.
@@ -41,7 +41,7 @@ Tests (in-memory H2 built from the same migrations):
 1. **File → Open** and choose **this repository's folder** (the one containing `pom.xml`), not a parent folder.
    IntelliJ imports it as a Maven project.
 2. **File → Project Structure → Project → SDK**: choose a **JDK 21 or newer** (Download JDK… if none is listed).
-3. Optional: copy `.env.example` to `.env` and fill in the Neon values to use the shared database. Without it, the
+3. Optional: copy `.env.example` to `.env` and fill in the Supabase `DATABASE_URL` to use the shared database. Without it, the
    app runs on a local sample database.
 4. Run the shared run configuration **LichtApplication** (top-right dropdown). It runs from this folder, so `.env`
    is found. Wait for `Started LichtApplication`, then the API is at http://localhost:8090.
@@ -96,7 +96,7 @@ The service runs with `SPRING_PROFILES_ACTIVE=prod`. In that mode the API **refu
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | Neon connection string (`postgresql://…` or `jdbc:postgresql://…`) — **required** |
+| `DATABASE_URL` | Supabase PostgreSQL connection string (`postgresql://…` or `jdbc:postgresql://…`) — **required** |
 | `DATABASE_USERNAME`, `DATABASE_PASSWORD` | Optional; override credentials embedded in the URL |
 | `DB_POOL_SIZE` | Connection pool size (default 3) |
 | `JWT_SECRET` | Long random secret (≥ 32 bytes) — **required** |

@@ -14,14 +14,16 @@ import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
 
 /**
- * Maps the Neon connection string to Spring datasource properties.
+ * Maps a Supabase PostgreSQL connection string to Spring datasource properties.
  *
- * <p>Neon's console hands out {@code postgresql://user:password@host/db?sslmode=require&channel_binding=require},
- * which the PostgreSQL JDBC driver cannot read directly (it has no user-info in URLs). This turns
- * {@code DATABASE_URL} into {@code spring.datasource.url/username/password}, forcing TLS.
- * A ready-made {@code jdbc:postgresql://...} URL is passed through unchanged.
+ * <p>Supabase Dashboard -> Connect gives a URI such as:
+ * {@code postgresql://postgres.PROJECT_REF:PASSWORD@aws-0-REGION.pooler.supabase.com:6543/postgres}
+ * or direct {@code postgresql://postgres:PASSWORD@db.PROJECT_REF.supabase.co:5432/postgres}.
+ * This converts {@code DATABASE_URL} (or {@code SUPABASE_DB_URL}) into JDBC settings with TLS enforced,
+ * and disables server-side prepared statements ({@code prepareThreshold=0}) when using Supabase's
+ * PgBouncer transaction pooler (port 6543).
  */
-public class NeonDataSourceEnvironment implements EnvironmentPostProcessor, Ordered {
+public class SupabaseDataSourceEnvironment implements EnvironmentPostProcessor, Ordered {
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment env, SpringApplication app) {
@@ -30,13 +32,16 @@ public class NeonDataSourceEnvironment implements EnvironmentPostProcessor, Orde
 
         String raw = env.getProperty("DATABASE_URL", "").trim();
         if (raw.isEmpty()) {
+            raw = env.getProperty("SUPABASE_DB_URL", "").trim();
+        }
+        if (raw.isEmpty()) {
             if (Arrays.asList(env.getActiveProfiles()).contains("prod")) {
                 // A live server must never quietly start on an empty local database.
                 throw new IllegalStateException("""
 
-                        No database configured. The "prod" profile is active, so DATABASE_URL must be set, e.g. in
-                        the server's environment file (see deploy/api.env.example):
-                          DATABASE_URL=postgresql://USER:PASSWORD@ep-xxxx.REGION.aws.neon.tech/neondb?sslmode=require
+                        No database configured. The "prod" profile is active, so DATABASE_URL (Supabase PostgreSQL)
+                        must be set in /etc/licht/api.env (see deploy/api.env.example):
+                          DATABASE_URL=postgresql://postgres.PROJECT_REF:PASSWORD@aws-0-REGION.pooler.supabase.com:6543/postgres?sslmode=require
                         """);
             }
             useLocalFallback(env);
@@ -45,16 +50,24 @@ public class NeonDataSourceEnvironment implements EnvironmentPostProcessor, Orde
 
         Map<String, Object> props = new HashMap<>();
         if (raw.startsWith("jdbc:")) {
-            props.put("spring.datasource.url", raw);
+            String jdbcUrl = raw;
+            if (isSupabaseTransactionPooler(jdbcUrl) && !jdbcUrl.contains("prepareThreshold=")) {
+                jdbcUrl += (jdbcUrl.contains("?") ? "&" : "?") + "prepareThreshold=0";
+            }
+            props.put("spring.datasource.url", jdbcUrl);
         } else if (raw.startsWith("postgres://") || raw.startsWith("postgresql://")) {
             URI uri = URI.create(raw.replaceFirst("^postgres(ql)?://", "http://"));
             Map<String, String> query = parseQuery(uri.getRawQuery());
-            // pgjdbc ignores libpq's channel_binding name; SCRAM channel binding is negotiated automatically.
             query.remove("channel_binding");
             query.putIfAbsent("sslmode", "require");
+            if (uri.getPort() == 6543 || isSupabaseTransactionPooler(uri.getHost() + ":" + uri.getPort())) {
+                // Supabase Transaction Pooler (PgBouncer) requires prepareThreshold=0 for JPA/Hibernate.
+                query.putIfAbsent("prepareThreshold", "0");
+            }
             String port = uri.getPort() > 0 ? ":" + uri.getPort() : "";
+            String path = (uri.getRawPath() == null || uri.getRawPath().isBlank()) ? "/postgres" : uri.getRawPath();
             String q = query.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining("&"));
-            props.put("spring.datasource.url", "jdbc:postgresql://" + uri.getHost() + port + uri.getRawPath() + "?" + q);
+            props.put("spring.datasource.url", "jdbc:postgresql://" + uri.getHost() + port + path + "?" + q);
             String userInfo = uri.getRawUserInfo();
             if (userInfo != null) {
                 int i = userInfo.indexOf(':');
@@ -62,7 +75,7 @@ public class NeonDataSourceEnvironment implements EnvironmentPostProcessor, Orde
                 if (i >= 0) props.put("spring.datasource.password", decode(userInfo.substring(i + 1)));
             }
         } else {
-            throw new IllegalStateException("DATABASE_URL must start with postgresql:// (Neon) or jdbc:postgresql://");
+            throw new IllegalStateException("DATABASE_URL / SUPABASE_DB_URL must start with postgresql:// (Supabase) or jdbc:postgresql://");
         }
         // Explicit DATABASE_USERNAME / DATABASE_PASSWORD win over credentials embedded in the URL.
         String user = env.getProperty("DATABASE_USERNAME");
@@ -70,13 +83,18 @@ public class NeonDataSourceEnvironment implements EnvironmentPostProcessor, Orde
         if (user != null && !user.isBlank()) props.put("spring.datasource.username", user);
         if (pass != null && !pass.isBlank()) props.put("spring.datasource.password", pass);
 
-        env.getPropertySources().addFirst(new MapPropertySource("neonDataSource", props));
+        env.getPropertySources().addFirst(new MapPropertySource("supabaseDataSource", props));
+    }
+
+    private static boolean isSupabaseTransactionPooler(String urlOrHost) {
+        if (urlOrHost == null) return false;
+        return urlOrHost.contains("pooler.supabase.com") && urlOrHost.contains(":6543");
     }
 
     /**
      * No DATABASE_URL (a fresh clone without backend/.env): start on the embedded H2 file database with the
      * same settings as the "local" profile, so the app runs out of the box with the seeded catalogue.
-     * Production must always set DATABASE_URL — this fallback is announced loudly in the log.
+     * Production must always set DATABASE_URL (Supabase PostgreSQL) — announced loudly in the log.
      */
     private static void useLocalFallback(ConfigurableEnvironment env) {
         System.err.println("""
@@ -84,7 +102,7 @@ public class NeonDataSourceEnvironment implements EnvironmentPostProcessor, Orde
                 ************************************************************************************
                  DATABASE_URL is not set, so the backend is starting on a LOCAL embedded database
                  (backend/data/) with sample products. Fine for development; NEVER for production.
-                 To use the real Neon database, copy backend/.env.example to backend/.env and fill it in.
+                 To use Supabase PostgreSQL, set DATABASE_URL in backend/.env (see .env.example).
                 ************************************************************************************
                 """);
         env.addActiveProfile("local");

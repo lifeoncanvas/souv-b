@@ -20,7 +20,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 /**
  * In-memory cache for the storefront's read-mostly data (product lists, categories, price range, site content).
  *
- * <p>Every database round trip to Neon costs ~0.3 s from a distant region, and a product list needs several, so
+ * <p>Every database round trip to remote PostgreSQL (Supabase) adds network latency, and a product list needs several, so
  * repeat requests are served from memory. Admin edits clear the affected cache at once; everything is also
  * refreshed every minute so stock levels changed by orders show up within 60 seconds (checkout always re-checks
  * stock against the database). After each refresh, and at startup, the data the shop's first page needs is loaded
@@ -75,7 +75,7 @@ public class CacheConfig {
     @Scheduled(fixedRate = 60_000, initialDelay = 60_000)
     public void refresh() {
         clearAll();
-        // Re-load only while there is traffic: otherwise the database is left alone so Neon can suspend it.
+        // Re-load only while there is traffic: avoid unnecessary background queries when idle.
         if (System.currentTimeMillis() - lastRequestAt < KEEP_WARM_MS) warm();
     }
 

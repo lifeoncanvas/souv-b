@@ -35,8 +35,7 @@ public class MaintenanceJobs {
         this.orphanLogoAge = Duration.ofHours(orphanLogoHours);
     }
 
-    // Every query wakes the Neon compute, which then stays on for 5 more minutes. Running this every 5 minutes kept
-    // the database awake 24/7 and used up the free plan's monthly compute hours, so it now runs hourly by default.
+    // Runs hourly by default to cancel unpaid orders and release reserved stock.
     @Scheduled(initialDelay = 60_000, fixedDelayString = "${app.orders.expiry-check-ms:3600000}")
     public void expireUnpaidOrders() {
         for (Long id : orders.expiredUnpaidOrderIds()) {
