@@ -70,6 +70,11 @@ public class PayPalCheckoutService {
             try {
                 c = paypal.capture(paypalOrderId);
             } catch (PayPalException e) {
+                email.notifyAdminNow("PayPal payment failed — " + o.getOrderNumber(),
+                        "Customer: " + o.getCustomerName() + " <" + o.getEmail() + ">\n"
+                                + "Order total: " + o.getTotal() + " " + payments.currency() + "\n"
+                                + "PayPal order ID: " + paypalOrderId + "\n"
+                                + "Reason: " + (e.getIssue() != null ? e.getIssue() : e.getMessage()));
                 if ("INSTRUMENT_DECLINED".equals(e.getIssue())) {
                     throw new ApiException(HttpStatus.PAYMENT_REQUIRED,
                             "PayPal declined that payment method. Please choose another one.", "INSTRUMENT_DECLINED");
@@ -79,6 +84,13 @@ public class PayPalCheckoutService {
             }
             apply(o, c, "checkout");
             if (o.getPaymentStatus() == Order.PaymentStatus.FAILED) {
+                email.sendNow(o.getEmail(), "Payment failed for order " + o.getOrderNumber(),
+                        "Dear " + o.getCustomerName() + ",\n\nYour PayPal payment for order " + o.getOrderNumber()
+                                + " (" + o.getTotal() + " " + payments.currency() + ") was declined. "
+                                + "Please try again or choose another payment method.\n\nWith warm regards,\nLICHT Signature Souvenirs");
+                email.notifyAdminNow("PayPal payment failed — " + o.getOrderNumber(),
+                        "PayPal capture " + c.captureId() + " for order " + o.getOrderNumber()
+                                + " (" + o.getEmail() + ", " + o.getTotal() + " " + payments.currency() + ") was declined.");
                 throw new ApiException(HttpStatus.PAYMENT_REQUIRED,
                         "PayPal declined the payment. Please try again or choose another payment method.", "CAPTURE_DECLINED");
             }
@@ -105,6 +117,9 @@ public class PayPalCheckoutService {
             return; // the expiry job will release it later
         }
         orderService.cancelUnpaid(o, "PayPal checkout was cancelled by the customer");
+        email.notifyAdmin("PayPal checkout cancelled — " + o.getOrderNumber(),
+                "Customer " + o.getCustomerName() + " <" + o.getEmail() + "> cancelled PayPal checkout for order "
+                        + o.getOrderNumber() + ". Stock has been released.");
     }
 
     /** Handles a verified webhook event. Unknown event types are acknowledged and ignored. */
@@ -178,6 +193,9 @@ public class PayPalCheckoutService {
                 "Dear " + o.getCustomerName() + ",\n\nWe have refunded " + o.getTotal() + " " + payments.currency()
                         + " for order " + o.getOrderNumber() + " to your PayPal account. It can take a few days to appear.\n\n"
                         + "With warm regards,\nLICHT Signature Souvenirs");
+        email.notifyAdmin("Refund issued — " + o.getOrderNumber(),
+                "A full PayPal refund of " + o.getTotal() + " " + payments.currency()
+                        + " was issued for order " + o.getOrderNumber() + " (" + o.getEmail() + ").");
         return mapper.order(o);
     }
 
@@ -221,10 +239,23 @@ public class PayPalCheckoutService {
             p.setStatus(Order.PaymentStatus.PENDING);
             o.setExpiresAt(null);
             OrderService.addAdminNote(o, "PayPal capture " + c.captureId() + " is pending review at PayPal.");
+            email.notifyAdmin("PayPal payment pending review — " + o.getOrderNumber(),
+                    "PayPal capture " + c.captureId() + " for order " + o.getOrderNumber()
+                            + " (" + o.getTotal() + " " + payments.currency() + ") is pending review.");
         } else if ("DECLINED".equals(c.captureStatus()) || "DENIED".equals(c.captureStatus()) || "FAILED".equals(c.captureStatus())) {
             p.setStatus(Order.PaymentStatus.FAILED);
             o.setPaymentStatus(Order.PaymentStatus.FAILED);
             OrderService.addAdminNote(o, "PayPal capture " + c.captureId() + " was " + c.captureStatus().toLowerCase() + ".");
+            if (!"checkout".equals(source)) {
+                email.send(o.getEmail(), "Payment failed for order " + o.getOrderNumber(),
+                        "Dear " + o.getCustomerName() + ",\n\nYour PayPal payment for order " + o.getOrderNumber()
+                                + " (" + o.getTotal() + " " + payments.currency() + ") was " + c.captureStatus().toLowerCase()
+                                + ". Please try again or choose another payment method.\n\nWith warm regards,\nLICHT Signature Souvenirs");
+                email.notifyAdmin("PayPal payment " + c.captureStatus().toLowerCase() + " — " + o.getOrderNumber(),
+                        "PayPal capture " + c.captureId() + " for order " + o.getOrderNumber()
+                                + " (" + o.getEmail() + ", " + o.getTotal() + " " + payments.currency() + ") was "
+                                + c.captureStatus().toLowerCase() + ".");
+            }
         }
     }
 

@@ -64,6 +64,11 @@ public class AuthService {
                 "Dear " + u.getFirstName() + ",\n\nThank you for joining LICHT Signature Souvenirs.\n"
                         + "Please confirm your email address:\n" + frontendUrl + "/verify-email?token="
                         + verification + "\n\nWith warm regards,\nLICHT Signature Souvenirs");
+        email.notifyAdmin("New customer registration — " + u.getEmail(),
+                "A new customer account was created.\nName: " + u.getFirstName()
+                        + (u.getLastName() != null ? " " + u.getLastName() : "")
+                        + "\nEmail: " + u.getEmail()
+                        + (u.getPhone() != null ? "\nPhone: " + u.getPhone() : ""));
         carts.attachGuestCart(guestCartToken, u);
         return new AuthResponse(jwt.issue(u), mapper.user(u));
     }
@@ -108,6 +113,10 @@ public class AuthService {
                     "We received a request to reset your password. This link is valid for one hour:\n"
                             + frontendUrl + "/reset-password?token=" + reset
                             + "\n\nIf you did not request this, you can ignore this email.");
+            email.notifyAdmin("Password reset requested — " + u.getEmail(),
+                    "A password reset link was requested for account: " + u.getEmail()
+                            + "\nRequested at: " + Instant.now()
+                            + "\n(For security, the reset token is sent only to the account holder.)");
         });
     }
 
@@ -120,6 +129,11 @@ public class AuthService {
         u.setResetToken(null);
         u.setResetTokenExpiresAt(null);
         u.revokeTokens();
+        email.send(u.getEmail(), "Your password has been reset — LICHT Signature",
+                "Your LICHT Signature Souvenirs password was successfully reset. "
+                        + "If you did not make this change, please contact us immediately.");
+        email.notifyAdmin("Password reset completed — " + u.getEmail(),
+                "The password for account " + u.getEmail() + " was reset at " + Instant.now() + ".");
     }
 
     /** Changes the password, signs out every other session, and returns a fresh token for this one. */
@@ -131,6 +145,11 @@ public class AuthService {
         }
         u.setPasswordHash(encoder.encode(r.newPassword()));
         u.revokeTokens();
+        email.send(u.getEmail(), "Your password has been changed — LICHT Signature",
+                "Your LICHT Signature Souvenirs password was changed. "
+                        + "If you did not make this change, please contact us immediately.");
+        email.notifyAdmin("Password changed — " + u.getEmail(),
+                "The password for account " + u.getEmail() + " was changed at " + Instant.now() + ".");
         return new AuthResponse(jwt.issue(u), mapper.user(u));
     }
 

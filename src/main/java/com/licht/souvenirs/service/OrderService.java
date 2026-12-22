@@ -136,9 +136,8 @@ public class OrderService {
     /** Emails the customer their confirmation and tells the studio about the new order. */
     public void sendConfirmation(Order o, String instructions) {
         email.send(o.getEmail(), "Your LICHT Signature order " + o.getOrderNumber(), confirmationEmail(o, instructions));
-        email.notifyAdmin("New order " + o.getOrderNumber(),
-                o.getCustomerName() + " placed an order totalling " + o.getTotal()
-                        + (o.getPaymentStatus() == Order.PaymentStatus.PAID ? " (paid)." : "."));
+        email.notifyAdmin("New order " + o.getOrderNumber() + " (" + o.getPaymentStatus() + ")",
+                adminOrderSummary(o, instructions));
     }
 
     /** Cancels an order that was never paid, returning its stock and coupon use. Call with the order row locked. */
@@ -181,6 +180,9 @@ public class OrderService {
                                 + "If you have already paid or would still like the order, simply reply to this email.\n\n"
                                 + "With warm regards,\nLICHT Signature Souvenirs");
             }
+            email.notifyAdmin("Order expired & cancelled — " + o.getOrderNumber(),
+                    "Order " + o.getOrderNumber() + " for " + o.getCustomerName() + " (" + o.getEmail()
+                            + ") was cancelled automatically because payment was not received in time. Stock has been released.");
         });
     }
 
@@ -220,6 +222,30 @@ public class OrderService {
                 .append("\nTotal: ").append(o.getTotal())
                 .append("\n\n").append(instructions)
                 .append("\n\nWith warm regards,\nLICHT Signature Souvenirs");
+        return sb.toString();
+    }
+
+    private String adminOrderSummary(Order o, String instructions) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Order number: ").append(o.getOrderNumber())
+                .append("\nCustomer: ").append(o.getCustomerName()).append(" <").append(o.getEmail()).append(">")
+                .append("\nPhone: ").append(o.getPhone() == null ? "—" : o.getPhone())
+                .append("\nStatus: ").append(o.getStatus())
+                .append("\nPayment method: ").append(o.getPaymentMethod())
+                .append("\nPayment status: ").append(o.getPaymentStatus())
+                .append("\nDelivery: ").append(o.getShippingMethod())
+                .append("\n\nItems:\n");
+        for (OrderItem i : o.getItems()) {
+            sb.append("  ").append(i.getQuantity()).append(" × ").append(i.getProductName())
+                    .append("  ").append(i.getUnitPrice().multiply(BigDecimal.valueOf(i.getQuantity()))).append('\n');
+        }
+        sb.append("\nSubtotal: ").append(o.getSubtotal())
+                .append("\nDiscount: ").append(o.getDiscount())
+                .append("\nDelivery fee: ").append(o.getShippingFee())
+                .append("\nTotal: ").append(o.getTotal());
+        if (instructions != null && !instructions.isBlank()) {
+            sb.append("\n\nCustomer instructions:\n").append(instructions);
+        }
         return sb.toString();
     }
 
@@ -289,6 +315,7 @@ public class OrderService {
     public OrderDto adminUpdate(Long id, OrderUpdateRequest r) {
         Order o = orders.findById(id).orElseThrow(() -> ApiException.notFound("Order"));
         Order.Status before = o.getStatus();
+        Order.PaymentStatus payBefore = o.getPaymentStatus();
         if (r.status() != null) {
             Order.Status next = Order.Status.valueOf(r.status());
             if (next == Order.Status.CANCELLED && before != Order.Status.CANCELLED) restock(o);
@@ -310,10 +337,24 @@ public class OrderService {
             String extra = o.getStatus() == Order.Status.SHIPPED && o.getTrackingNumber() != null
                     ? "\nCarrier: " + (o.getCarrier() == null ? "—" : o.getCarrier()) + "\nTracking: " + o.getTrackingNumber()
                     : "";
+            String statusText = o.getStatus().name().replace('_', ' ').toLowerCase();
             email.send(o.getEmail(), "Order " + o.getOrderNumber() + " update",
                     "Dear " + o.getCustomerName() + ",\n\nYour order " + o.getOrderNumber() + " is now "
-                            + o.getStatus().name().replace('_', ' ').toLowerCase() + "." + extra
+                            + statusText + "." + extra
                             + "\n\nWith warm regards,\nLICHT Signature Souvenirs");
+            email.notifyAdmin("Order status updated — " + o.getOrderNumber(),
+                    "Order " + o.getOrderNumber() + " (" + o.getEmail() + ") changed status from "
+                            + before + " to " + o.getStatus() + "." + extra);
+        }
+        if (o.getPaymentStatus() != payBefore) {
+            String payText = o.getPaymentStatus().name().replace('_', ' ').toLowerCase();
+            email.send(o.getEmail(), "Payment update for order " + o.getOrderNumber(),
+                    "Dear " + o.getCustomerName() + ",\n\nThe payment status for order " + o.getOrderNumber()
+                            + " (total " + o.getTotal() + ") is now " + payText + "."
+                            + "\n\nWith warm regards,\nLICHT Signature Souvenirs");
+            email.notifyAdmin("Payment status updated — " + o.getOrderNumber() + " (" + o.getPaymentStatus() + ")",
+                    "Order " + o.getOrderNumber() + " (" + o.getEmail() + ", total " + o.getTotal()
+                            + ") changed payment status from " + payBefore + " to " + o.getPaymentStatus() + ".");
         }
         return mapper.order(o);
     }

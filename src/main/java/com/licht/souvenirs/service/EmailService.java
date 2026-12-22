@@ -69,6 +69,26 @@ public class EmailService {
         else log.info("[mail:admin] {}\n{}", headerSafe(subject), logBodies ? body : "(body hidden)");
     }
 
+    /** Sends immediately without waiting for transaction commit (use for failure alerts before throwing). */
+    public void sendNow(String to, String subject, String body) {
+        if (to == null || to.isBlank() || to.indexOf('\r') >= 0 || to.indexOf('\n') >= 0) {
+            log.warn("Refusing to send email to an invalid address");
+            return;
+        }
+        String safeSubject = headerSafe(subject);
+        executor.execute(() -> deliver(to.trim(), safeSubject, body));
+    }
+
+    /** Sends an admin alert immediately without waiting for transaction commit. */
+    public void notifyAdminNow(String subject, String body) {
+        if (adminNotify != null && !adminNotify.isBlank()) sendNow(adminNotify, subject, body);
+        else log.info("[mail:admin] {}\n{}", headerSafe(subject), logBodies ? body : "(body hidden)");
+    }
+
+    public String adminNotifyAddress() {
+        return adminNotify;
+    }
+
     /** Collapses line breaks and control characters so user-supplied text cannot add mail headers. */
     static String headerSafe(String s) {
         if (s == null) return "";

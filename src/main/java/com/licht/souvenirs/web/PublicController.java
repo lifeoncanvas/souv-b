@@ -79,7 +79,11 @@ public class PublicController {
         limiter.check(req, "newsletter", 10, 3600);
         String e = r.email().trim().toLowerCase();
         newsletter.findByEmailIgnoreCase(e).ifPresentOrElse(s -> s.setActive(true),
-                () -> newsletter.save(new NewsletterSubscriber(e)));
+                () -> {
+                    newsletter.save(new NewsletterSubscriber(e));
+                    email.notifyAdmin("New newsletter subscriber — " + e,
+                            "A visitor subscribed to the newsletter: " + e);
+                });
         return Map.of("message", "Thank you — you're on the list.");
     }
 
