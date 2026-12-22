@@ -92,11 +92,19 @@ class EmailNotificationTest extends ApiTestSupport {
         verify(email, atLeastOnce()).notifyAdminNow(contains("PayPal payment failed"), contains(orderNumber));
 
         // Capture declined status (returns 402 -> rollback; customer + admin immediate alerts)
-        when(paypal.capture(ppId)).thenReturn(new Capture("DECLINED", "CAP-FAIL", "DECLINED", new BigDecimal(total), "GBP", null));
+        org.mockito.Mockito.doReturn(new Capture("DECLINED", "CAP-FAIL", "DECLINED", new BigDecimal(total), "GBP", null))
+                .when(paypal).capture(ppId);
         Res capFail = post("/api/payments/paypal/capture", Map.of("orderNumber", orderNumber, "paypalOrderId", ppId), null);
         assertThat(capFail.status()).isEqualTo(402);
         verify(email, atLeastOnce()).sendNow(anyString(), contains("Payment failed for order " + orderNumber), anyString());
         verify(email, atLeastOnce()).notifyAdminNow(contains("PayPal payment failed"), contains("CAP-FAIL"));
+
+        // Payment success (receipt sent to customer + full summary sent to admin)
+        org.mockito.Mockito.doReturn(new Capture("COMPLETED", "CAP-OK", "COMPLETED", new BigDecimal(total), "GBP", null))
+                .when(paypal).capture(ppId);
+        Res ok = post("/api/payments/paypal/capture", Map.of("orderNumber", orderNumber, "paypalOrderId", ppId), null);
+        assertThat(ok.status()).isEqualTo(200);
+        verify(email, atLeastOnce()).notifyAdmin(contains("New order " + orderNumber + " (PAID)"), contains("PAID"));
     }
 
     @Test
@@ -115,6 +123,6 @@ class EmailNotificationTest extends ApiTestSupport {
         ), null);
         assertThat(enq.status()).isEqualTo(200);
         verify(email, atLeastOnce()).send(eq(enqEmail), contains("received your enquiry"), anyString());
-        verify(email, atLeastOnce()).notifyAdmin(contains("New contact enquiry"), contains("Alex Example"));
+        verify(email, atLeastOnce()).notifyAdmin(contains("New contact enquiry from Alex Example"), contains(enqEmail));
     }
 }
