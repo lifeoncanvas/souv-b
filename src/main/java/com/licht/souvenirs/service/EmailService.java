@@ -32,6 +32,8 @@ public class EmailService {
     private final TaskExecutor executor;
     private final EmailLogRepository emailLogs;
     private final String smtpHost;
+    private final String smtpUsername;
+    private final String smtpPassword;
     private final String from;
     private final String adminNotify;
     private final boolean logBodies;
@@ -40,6 +42,8 @@ public class EmailService {
                         @Qualifier("applicationTaskExecutor") TaskExecutor executor,
                         EmailLogRepository emailLogs,
                         @Value("${spring.mail.host:}") String smtpHost,
+                        @Value("${spring.mail.username:}") String smtpUsername,
+                        @Value("${spring.mail.password:}") String smtpPassword,
                         @Value("${app.mail.from}") String from,
                         @Value("${app.mail.admin-notify:}") String adminNotify,
                         @Value("${app.mail.log-bodies:false}") boolean logBodies) {
@@ -47,11 +51,15 @@ public class EmailService {
         this.executor = executor;
         this.emailLogs = emailLogs;
         this.smtpHost = smtpHost;
+        this.smtpUsername = smtpUsername;
+        this.smtpPassword = smtpPassword;
         this.from = from;
         this.adminNotify = adminNotify;
         this.logBodies = logBodies;
         if (smtpHost == null || smtpHost.isBlank()) {
             log.warn("SMTP_HOST is not set: emails (including password resets) are logged as LOGGED_DEV, not sent.");
+        } else if (smtpUsername != null && !smtpUsername.isBlank() && (smtpPassword == null || smtpPassword.isBlank())) {
+            log.warn("SMTP_PASSWORD is not set for {}: emails are logged as LOGGED_DEV until SMTP_PASSWORD is configured.", smtpUsername);
         }
     }
 
@@ -140,11 +148,15 @@ public class EmailService {
             entry.setAttempts(entry.getAttempts() + 1);
         }
 
-        if (smtpHost == null || smtpHost.isBlank() || sender.getIfAvailable() == null) {
+        boolean missingPassword = smtpUsername != null && !smtpUsername.isBlank()
+                && (smtpPassword == null || smtpPassword.isBlank());
+        if (smtpHost == null || smtpHost.isBlank() || missingPassword || sender.getIfAvailable() == null) {
             if (logBodies) log.info("[mail:dev] to={} subject=\"{}\"\n{}", to, subject, body);
             else log.info("[mail:dev] to={} subject=\"{}\" (body hidden; set MAIL_LOG_BODIES=true to show)", to, subject);
             entry.setStatus(EmailLog.Status.LOGGED_DEV);
-            entry.setErrorMessage("SMTP_HOST is not configured; email was logged locally and not delivered over SMTP.");
+            entry.setErrorMessage(missingPassword
+                    ? "SMTP_PASSWORD is not configured; email was logged locally and not delivered over SMTP."
+                    : "SMTP_HOST is not configured; email was logged locally and not delivered over SMTP.");
             return saveQuietly(entry);
         }
         try {
